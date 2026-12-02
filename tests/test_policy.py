@@ -146,7 +146,7 @@ class Repository(AttackCase):
 
     def test_server_is_pinned_and_local_only(self):
         compose = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
-        self.assertEqual(set(re.findall(r"image: (\S+)", compose)), {"mariadb:13.1.2"})
+        self.assertEqual(set(re.findall(r"image: (\S+)", compose)), {"${MARIADB_IMAGE:-mariadb:13.1.2}"})
         self.assertIn('"127.0.0.1:${HOSPITAL_DB_PORT:-3306}:3306"', compose)
 
     def test_readme_shows_the_measured_access_matrix(self):

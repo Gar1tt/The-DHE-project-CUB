@@ -119,6 +119,7 @@ password `up` printed. Try `SELECT insurance_no FROM hospital.patients;` as `rec
 | Want a clean slate | `python3 demo.py down --volumes`, delete `certs/` and `.venv/`, then `up` |
 | Certificate expired (after 90 days) | `python3 demo.py down`, delete `certs/`, `up` (data is kept) |
 | `ensurepip` or `venv` error | Install the `venv` module for your Python (see above) |
+| `manifest unknown` or `not found` when Docker pulls `mariadb:13.1.2` | That tag is not published (yet) on your registry. Pick an existing 13.1 tag from [Docker Hub](https://hub.docker.com/_/mariadb/tags) and run `export MARIADB_IMAGE=mariadb:<tag>` before **every** command. `docker-compose.yml` uses it for both services, and the suite reports the server version it actually tested |
 
 The same commands run in [GitHub Actions](.github/workflows/ci.yml) on every push (`up`, `test --repeat 3`,
 `bench`), so a fresh server reproduces the results without any local state.

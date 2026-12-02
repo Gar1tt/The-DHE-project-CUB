@@ -3,7 +3,7 @@ services:
   # One-shot helper: copies the certificates into a volume that the server
   # user can read, with the private key readable by that user only.
   tls-init:
-    image: mariadb:13.1.2
+    image: ${MARIADB_IMAGE:-mariadb:13.1.2}
     user: root
     entrypoint: ["sh", "-ec"]
     command:
@@ -16,7 +16,7 @@ services:
     network_mode: none
 
   db:
-    image: mariadb:13.1.2
+    image: ${MARIADB_IMAGE:-mariadb:13.1.2}
     depends_on:
       tls-init:
         condition: service_completed_successfully
