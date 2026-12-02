@@ -186,6 +186,14 @@ def set_passwords(only_missing, ask):
         print("\n(Forgot them?  python3 demo.py passwords)")
 
 
+def require_server(lab):
+    """Stop with a plain message instead of a traceback when nothing is running."""
+    result = lab.compose("ps", "--status", "running", "--services", check=False)
+    if "db" not in result.stdout.split():
+        sys.exit("The database is not running.\n%sStart it first:  python3 demo.py up"
+                 % (result.stderr.strip() + "\n" if result.returncode else ""))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -216,6 +224,9 @@ def main():
     ensure_environment()
     sys.path.insert(0, str(ROOT))
     import lab
+
+    if options.command not in ("up", "down"):
+        require_server(lab)
 
     if options.command == "up":
         start_server()
