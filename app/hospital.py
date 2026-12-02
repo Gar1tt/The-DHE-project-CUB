@@ -8,8 +8,8 @@ the database decides which doors open. The application itself contains no
 
 Run it from the project folder:
 
-    python app/hospital.py --ca certs/ca.pem          (menu)
-    python app/hospital.py --ca certs/ca.pem keycard  (print the keycard)
+    python3 demo.py app                              (menu)
+    python3 demo.py app keycard --user nurse_test    (print the keycard)
 
 The password is asked on the terminal. It is not read from a file, an option
 or an environment variable.
@@ -18,6 +18,9 @@ or an environment variable.
 import argparse
 import datetime
 import getpass
+import os
+import pathlib
+import ssl
 import sys
 import warnings
 
@@ -29,19 +32,31 @@ import secure_connect
 # (no access to the database, to the table, to the column).
 DENIED = (1044, 1142, 1143)
 
-# The doors: table or view and what is behind it.
+# The doors. Each has its own fixed query, so no identifier is ever built from
+# strings. LIMIT 0 makes MariaDB check the privilege without returning a row.
 DOORS = [
-    ("patients", "patient register with insurance numbers"),
-    ("patient_contact", "patient contact view; no insurance numbers"),
-    ("medical_records", "diagnoses and notes"),
-    ("appointments", "appointments"),
-    ("staff", "staff records with e-mail and hire date"),
-    ("staff_directory", "staff view; no e-mail or hire date"),
-    ("departments", "departments"),
-    ("roles", "job roles"),
-    ("accounts", "staff logins"),
-    ("audit_log", "login history"),
+    ("patients (contact data)", "names, birth date, phone, address",
+     "SELECT patient_id, first_name, last_name, birth_date, phone, address FROM patients LIMIT 0"),
+    ("patients.insurance_no", "insurance numbers (column)",
+     "SELECT insurance_no FROM patients LIMIT 0"),
+    ("medical_records", "diagnoses and notes", "SELECT diagnosis FROM medical_records LIMIT 0"),
+    ("appointments", "appointments", "SELECT appointment_id FROM appointments LIMIT 0"),
+    ("staff (directory)", "names, job and department",
+     "SELECT staff_id, first_name, last_name, role_id, dept_id FROM staff LIMIT 0"),
+    ("staff.email, hire_date", "private staff columns",
+     "SELECT email, hire_date FROM staff LIMIT 0"),
+    ("departments", "departments", "SELECT dept_id FROM departments LIMIT 0"),
+    ("roles", "job roles", "SELECT role_id FROM roles LIMIT 0"),
+    ("accounts", "staff logins", "SELECT account_id, username FROM accounts LIMIT 0"),
+    ("accounts.password_hash", "legacy password hashes (column)",
+     "SELECT password_hash FROM accounts LIMIT 0"),
+    ("audit_log", "login history", "SELECT log_id FROM audit_log LIMIT 0"),
+    ("hospital_audit.events", "live audit trail of changes",
+     "SELECT event_id FROM hospital_audit.events LIMIT 0"),
 ]
+
+APP_LOGINS = ("dr_test", "nurse_test", "reception_test", "admin_test")
+DEFAULT_CA = pathlib.Path(__file__).resolve().parent.parent / "certs" / "ca.pem"
 
 class Session:
     def __init__(self, host, port, user, password, ca_file):
@@ -104,10 +119,9 @@ def ask_number(prompt):
 def read_keycard(session):
     """Check read access without retrieving any rows or changing the database."""
     doors = []
-    for name, description in DOORS:
+    for name, description, probe in DOORS:
         try:
-            # Object names are fixed above; no user input is used as an identifier.
-            session.query(f"SELECT 1 FROM `{name}` LIMIT 0")
+            session.query(probe)
         except pymysql.MySQLError as error:
             if error.args[0] not in DENIED:
                 raise
@@ -131,7 +145,7 @@ PATIENT_COLUMNS = ["patient_id", "first_name", "last_name", "birth_date", "phone
 def search_patients(session, text):
     """Patients whose first or last name contains text (at most 20)."""
     return session.query(
-        "SELECT " + ", ".join(PATIENT_COLUMNS) + " FROM patient_contact "
+        "SELECT patient_id, first_name, last_name, birth_date, phone, address FROM patients "
         "WHERE first_name LIKE %s OR last_name LIKE %s "
         "ORDER BY last_name, first_name LIMIT 20",
         ("%" + text + "%", "%" + text + "%"))[1]
@@ -195,18 +209,39 @@ def change_phone(session):
         raise ValueError("phone number cannot be empty")
     if ask("Save this phone number? [y/N]").lower() != "y":
         return
-    session.query("UPDATE patient_contact SET phone = %s WHERE patient_id = %s",
+    session.query("UPDATE patients SET phone = %s WHERE patient_id = %s",
                   (phone, patient))
     headers, rows, _ = session.query(
-        "SELECT patient_id, first_name, last_name, phone FROM patient_contact "
+        "SELECT patient_id, first_name, last_name, phone FROM patients "
         "WHERE patient_id = %s", (patient,))
+    table(headers, rows)
+
+
+def register_patient(session):
+    first, last = ask("First name"), ask("Last name")
+    born = datetime.datetime.strptime(ask("Birth date (YYYY-MM-DD)"), "%Y-%m-%d").date()
+    phone = ask("Phone number")
+    if not first or not last:
+        raise ValueError("first and last name are required")
+    if ask("Register this patient? [y/N]").lower() != "y":
+        return
+    number = session.query(
+        "INSERT INTO patients (first_name, last_name, birth_date, phone) "
+        "VALUES (%s, %s, %s, %s)", (first, last, born, phone))[2]
+    print("  Registered as patient %d." % number)
+
+
+def live_audit(session):
+    headers, rows, _ = session.query(
+        "SELECT event_id, occurred_at, actor, action_name, object_id "
+        "FROM hospital_audit.events ORDER BY event_id DESC LIMIT 10")
     table(headers, rows)
 
 
 def staff_directory(session):
     headers, rows, _ = session.query(
         "SELECT s.staff_id, s.first_name, s.last_name, r.role_name, d.name AS department "
-        "FROM staff_directory s LEFT JOIN roles r ON r.role_id = s.role_id "
+        "FROM staff s LEFT JOIN roles r ON r.role_id = s.role_id "
         "LEFT JOIN departments d ON d.dept_id = s.dept_id ORDER BY s.staff_id")
     table(headers, rows)
 
@@ -241,8 +276,10 @@ MENU = [
     ("Appointments of a patient", appointments),
     ("Book an appointment", book_appointment),
     ("Change a patient's phone number", change_phone),
+    ("Register a new patient", register_patient),
     ("Staff directory", staff_directory),
     ("Login history (audit log)", login_history),
+    ("Live audit trail (who changed what)", live_audit),
     ("Staff logins (accounts)", staff_logins),
     ("Connection details", connection_details),
 ]
@@ -259,6 +296,8 @@ def open_door(session, action):
             print("  LOCKED by the database: %s (error %d)" % (message, code))
         else:
             print("  The database reported: %s (error %s)" % (message, code))
+    except pymysql.err.Error as error:
+        print("  The connection failed: %s" % error)
     except ValueError as error:
         print("  Not done: %s" % error)
     return 1
@@ -292,10 +331,11 @@ def main():
     parser.add_argument("command", nargs="?", choices=sorted(COMMANDS),
                         help="run one command and exit instead of showing the menu")
     parser.add_argument("--host", default="127.0.0.1")
-    parser.add_argument("--port", type=int, default=3306)
-    parser.add_argument("--ca", required=True, help="trusted CA certificate in PEM format")
-    parser.add_argument("--user", choices=("dr_test", "nurse_test", "reception_test",
-                                           "admin_test"), help="hospital demo account")
+    parser.add_argument("--port", type=int,
+                        default=int(os.environ.get("HOSPITAL_DB_PORT", "3306")))
+    parser.add_argument("--ca", default=str(DEFAULT_CA),
+                        help="trusted CA certificate in PEM format (default: certs/ca.pem)")
+    parser.add_argument("--user", choices=APP_LOGINS, help="hospital demo account")
     options = parser.parse_args()
 
     print("+------------------------------------------------------------+")
@@ -305,7 +345,7 @@ def main():
     print("+------------------------------------------------------------+")
     try:
         user = options.user or input("Staff login: ").strip()
-        if user not in ("dr_test", "nurse_test", "reception_test", "admin_test"):
+        if user not in APP_LOGINS:
             parser.error("choose one of the four hospital demo accounts")
         with warnings.catch_warnings():
             warnings.simplefilter("error", getpass.GetPassWarning)
@@ -319,7 +359,7 @@ def main():
 
     try:
         session = Session(options.host, options.port, user, password, options.ca)
-    except (secure_connect.ServerIdentityError, OSError) as error:
+    except (secure_connect.ServerIdentityError, OSError, ssl.SSLError) as error:
         print("Connection stopped: %s." % error)
         return 2
     except pymysql.MySQLError as error:
