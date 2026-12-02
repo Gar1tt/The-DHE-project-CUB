@@ -186,12 +186,21 @@ def set_passwords(only_missing, ask):
         print("\n(Forgot them?  python3 demo.py passwords)")
 
 
-def require_server(lab):
-    """Stop with a plain message instead of a traceback when nothing is running."""
-    result = lab.compose("ps", "--status", "running", "--services", check=False)
+def require_server(lab, timeout=30):
+    """Stop with a plain message instead of a traceback or a silent wait."""
+    try:
+        result = subprocess.run(["docker", "compose", "ps", "--status", "running", "--services"],
+                                cwd=ROOT, capture_output=True, text=True, timeout=timeout,
+                                encoding="utf-8", errors="replace")
+    except FileNotFoundError:
+        sys.exit("Docker is not installed, or not on the PATH.")
+    except subprocess.TimeoutExpired:
+        sys.exit("Docker does not answer. Restart Docker Desktop (or the Docker service), wait "
+                 "until it says the engine is running, then try again.")
     if "db" not in result.stdout.split():
+        lines = result.stderr.strip().splitlines()
         sys.exit("The database is not running.\n%sStart it first:  python3 demo.py up"
-                 % (result.stderr.strip() + "\n" if result.returncode else ""))
+                 % (lines[0][:300] + "\n" if result.returncode and lines else ""))
 
 
 def main():
