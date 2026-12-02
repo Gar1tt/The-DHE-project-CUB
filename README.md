@@ -113,7 +113,7 @@ password `up` printed. Try `SELECT insurance_no FROM hospital.patients;` as `rec
 |---|---|
 | `The database is not running` | `python3 demo.py up` |
 | `Cannot connect to the Docker daemon` | Start Docker Desktop or the Docker service, then retry |
-| Port 3306 is already in use | `export HOSPITAL_DB_PORT=3307` (PowerShell: `$env:HOSPITAL_DB_PORT=3307`) before **every** command |
+| `ports are not available` / `bind: ... forbidden by its access permissions` (Windows) or port 3306 already in use | Something else owns port 3306, or Windows has reserved it. Choose another port **before every command**: `set HOSPITAL_DB_PORT=3307` (cmd), `$env:HOSPITAL_DB_PORT=3307` (PowerShell) or `export HOSPITAL_DB_PORT=3307` (Linux, macOS). Run `demo.py down` once, then `up` again. If 3307 fails the same way, try 33061 |
 | Forgot the demo passwords | `python3 demo.py passwords` |
 | You edited a `.sql` file and nothing changed | The SQL files run only when the data volume is empty: `python3 demo.py down --volumes`, then `up` |
 | Want a clean slate | `python3 demo.py down --volumes`, delete `certs/` and `.venv/`, then `up` |
