@@ -1,20 +1,58 @@
+# Start with:  python3 demo.py up   (it creates certs/ first)
 services:
-  db:
-    build:
-      context: https://github.com/MariaDB/mariadb-docker.git#master:13.1
-    image: mariadb:13.1-local
-    container_name: hospital-db
-    command: ["--plugin-load-add=auth_ed25519"]
-
-    ports:
-      - "127.0.0.1:3306:3306"
-
-    environment:
-      MARIADB_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:?Set DB_ROOT_PASSWORD in .env}
-      MARIADB_DATABASE: hospital
-
+  # One-shot helper: copies the certificates into a volume that the server
+  # user can read, with the private key readable by that user only.
+  tls-init:
+    image: mariadb:13.1.2
+    user: root
+    entrypoint: ["sh", "-ec"]
+    command:
+      - cp /src/ca.pem /src/server.pem /src/server.key /tls/ &&
+        chown mysql:mysql /tls/ca.pem /tls/server.pem /tls/server.key &&
+        chmod 600 /tls/server.key
     volumes:
-      - hospital-data:/var/lib/mysql
+      - ./certs:/src:ro
+      - tls:/tls
+    network_mode: none
+
+  db:
+    image: mariadb:13.1.2
+    depends_on:
+      tls-init:
+        condition: service_completed_successfully
+    command:
+      # Transport: our own CA, and no plaintext connections at all
+      - --ssl-ca=/etc/mysql/hospital-tls/ca.pem
+      - --ssl-cert=/etc/mysql/hospital-tls/server.pem
+      - --ssl-key=/etc/mysql/hospital-tls/server.key
+      - --require-secure-transport=ON
+      - --tls-version=TLSv1.2,TLSv1.3
+      # Password guessing and password policy
+      - --max-password-errors=5
+      - --loose-simple-password-check-minimal-length=12
+      # Audit of logins and statements, with their error codes
+      - --loose-server-audit-logging=ON
+      - --loose-server-audit-events=CONNECT,QUERY
+    environment:
+      # A throw-away bootstrap password; database/99_root_socket.sql removes it.
+      MARIADB_RANDOM_ROOT_PASSWORD: "1"
+      MARIADB_ROOT_HOST: localhost
+    ports:
+      - "127.0.0.1:${HOSPITAL_DB_PORT:-3306}:3306"
+    volumes:
+      - data:/var/lib/mysql
+      - tls:/etc/mysql/hospital-tls:ro
+      - ./database/00_plugins.sql:/docker-entrypoint-initdb.d/00_plugins.sql:ro
+      - ./hospital_full.sql:/docker-entrypoint-initdb.d/01_hospital.sql:ro
+      - ./database/02_roles_grants.sql:/docker-entrypoint-initdb.d/02_roles_grants.sql:ro
+      - ./database/03_audit.sql:/docker-entrypoint-initdb.d/03_audit.sql:ro
+      - ./database/99_root_socket.sql:/docker-entrypoint-initdb.d/99_root_socket.sql:ro
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 3s
+      timeout: 5s
+      retries: 60
 
 volumes:
-  hospital-data:
+  data:
+  tls:

@@ -78,9 +78,9 @@ CREATE TABLE IF NOT EXISTS `appointments` (
   KEY `staff_id` (`staff_id`),
   CONSTRAINT `1` FOREIGN KEY (`patient_id`) REFERENCES `patients` (`patient_id`),
   CONSTRAINT `2` FOREIGN KEY (`staff_id`) REFERENCES `staff` (`staff_id`)
-) ENGINE=InnoDB AUTO_INCREMENT=502 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_uca1400_ai_ci;
+) ENGINE=InnoDB AUTO_INCREMENT=501 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_uca1400_ai_ci;
 
--- Dumping data for table hospital.appointments: ~501 rows (approximately)
+-- Dumping data for table hospital.appointments: ~500 rows (approximately)
 INSERT INTO `appointments` (`appointment_id`, `patient_id`, `staff_id`, `appointment_date`, `status`) VALUES
 	(1, 14, 16, '2027-10-21 00:00:00', 'Completed'),
 	(2, 164, 14, '2028-10-29 00:00:00', 'Completed'),
@@ -581,8 +581,7 @@ INSERT INTO `appointments` (`appointment_id`, `patient_id`, `staff_id`, `appoint
 	(497, 64, 10, '2027-04-28 00:00:00', 'Scheduled'),
 	(498, 159, 23, '2026-12-22 00:00:00', 'Cancelled'),
 	(499, 9, 1, '2025-12-11 00:00:00', 'Scheduled'),
-	(500, 192, 10, '2027-05-07 00:00:00', 'Cancelled'),
-	(501, 1, 1, '2026-12-01 10:00:00', 'Scheduled');
+	(500, 192, 10, '2027-05-07 00:00:00', 'Cancelled');
 
 -- Dumping structure for table hospital.audit_log
 CREATE TABLE IF NOT EXISTS `audit_log` (
@@ -1634,7 +1633,7 @@ CREATE TABLE IF NOT EXISTS `medical_records` (
 
 -- Dumping data for table hospital.medical_records: ~500 rows (approximately)
 INSERT INTO `medical_records` (`record_id`, `patient_id`, `staff_id`, `diagnosis`, `notes`, `record_date`) VALUES
-	(1, 39, 20, 'Anemia', 'Updated by doctor', '2026-07-14'),
+	(1, 39, 20, 'Anemia', 'Follow-up in two weeks.', '2026-07-14'),
 	(2, 129, 1, 'Flu', 'Duis ac nibh. Fusce lacus purus, aliquet at, feugiat non, pretium quis, lectus. Suspendisse potenti. In eleifend quam a odio. In hac habitasse platea dictumst. Maecenas ut massa quis augue luctus tincidunt. Nulla mollis molestie lorem. Quisque ut erat. Curabitur gravida nisi at nibh.', '2024-01-10'),
 	(3, 124, 15, 'Diabetes', 'Duis bibendum. Morbi non quam nec dui luctus rutrum. Nulla tellus. In sagittis dui vel nisl. Duis ac nibh. Fusce lacus purus, aliquet at, feugiat non, pretium quis, lectus.', '2026-02-26'),
 	(4, 11, 1, 'Fracture', 'Proin at turpis a pede posuere nonummy. Integer non velit. Donec diam neque, vestibulum eget, vulputate ut, ultrices vel, augue. Vestibulum ante ipsum primis in faucibus orci luctus et ultrices posuere cubilia Curae; Donec pharetra, magna vestibulum aliquet ultrices, erat tortor sollicitudin mi, sit amet lobortis sapien sapien non mi. Integer ac neque. Duis bibendum.', '2026-02-21'),
@@ -2135,18 +2134,6 @@ INSERT INTO `medical_records` (`record_id`, `patient_id`, `staff_id`, `diagnosis
 	(499, 3, 22, 'Fracture', 'Pellentesque eget nunc. Donec quis orci eget orci vehicula condimentum.', '2024-07-18'),
 	(500, 200, 26, 'Anemia', 'Morbi quis tortor id nulla ultrices aliquet. Maecenas leo odio, condimentum id, luctus nec, molestie sed, justo. Pellentesque viverra pede ac diam. Cras pellentesque volutpat dui. Maecenas tristique, est et tempus semper, est quam pharetra magna, ac consequat metus sapien ut nunc. Vestibulum ante ipsum primis in faucibus orci luctus et ultrices posuere cubilia Curae; Mauris viverra diam vitae quam.', '2024-03-12');
 
--- Dumping structure for view hospital.patient_contact
--- Creating temporary table to overcome VIEW dependency errors
-CREATE TABLE `patient_contact` (
-	`patient_id` INT(11) NOT NULL,
-	`first_name` VARCHAR(1) NULL COLLATE 'utf8mb4_uca1400_ai_ci',
-	`last_name` VARCHAR(1) NULL COLLATE 'utf8mb4_uca1400_ai_ci',
-	`birth_date` DATE NULL,
-	`gender` VARCHAR(1) NULL COLLATE 'utf8mb4_uca1400_ai_ci',
-	`phone` VARCHAR(1) NULL COLLATE 'utf8mb4_uca1400_ai_ci',
-	`address` VARCHAR(1) NULL COLLATE 'utf8mb4_uca1400_ai_ci'
-);
-
 -- Dumping structure for table hospital.patients
 CREATE TABLE IF NOT EXISTS `patients` (
   `patient_id` int(11) NOT NULL AUTO_INCREMENT,
@@ -2162,7 +2149,7 @@ CREATE TABLE IF NOT EXISTS `patients` (
 
 -- Dumping data for table hospital.patients: ~200 rows (approximately)
 INSERT INTO `patients` (`patient_id`, `first_name`, `last_name`, `birth_date`, `gender`, `phone`, `address`, `insurance_no`) VALUES
-	(1, 'Corilla', 'Bichener', '1970-08-10', 'Female', '555-0100', '0 Lindbergh Point', 'YE67159636'),
+	(1, 'Corilla', 'Bichener', '1970-08-10', 'Female', '555-0142', '0 Lindbergh Point', 'YE67159636'),
 	(2, 'Gail', 'Haensel', '1931-10-05', 'Male', '266-281-6813', '5 Kinsman Court', 'WE08662421'),
 	(3, 'Sergei', 'ducarme', '1988-07-15', 'Male', '989-435-6374', '64862 American Crossing', 'JX18616135'),
 	(4, 'Kelila', 'Berrie', '1998-04-11', 'Female', '955-750-5701', '858 Pennsylvania Drive', 'VH96353717'),
@@ -2391,7 +2378,7 @@ CREATE TABLE IF NOT EXISTS `role_permissions` (
   CONSTRAINT `2` FOREIGN KEY (`permission_id`) REFERENCES `permissions` (`permission_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_uca1400_ai_ci;
 
--- Dumping data for table hospital.role_permissions: ~20 rows (approximately)
+-- Dumping data for table hospital.role_permissions: ~18 rows (approximately)
 INSERT INTO `role_permissions` (`role_id`, `permission_id`) VALUES
 	(1, 1),
 	(1, 3),
@@ -2407,8 +2394,6 @@ INSERT INTO `role_permissions` (`role_id`, `permission_id`) VALUES
 	(3, 6),
 	(4, 1),
 	(4, 2),
-	(4, 3),
-	(4, 4),
 	(4, 5),
 	(4, 6),
 	(4, 7),
@@ -2476,28 +2461,6 @@ INSERT INTO `staff` (`staff_id`, `first_name`, `last_name`, `role_id`, `dept_id`
 	(28, 'Niel', 'Storch', 4, 1, 'nstorchr@sfgate.com', '2026-05-12'),
 	(29, 'Joete', 'Pinck', 1, 2, 'jpincks@over-blog.com', '2025-05-24'),
 	(30, 'Redford', 'Gisbey', 1, 2, 'rgisbeyt@oaic.gov.au', '2025-12-30');
-
--- Dumping structure for view hospital.staff_directory
--- Creating temporary table to overcome VIEW dependency errors
-CREATE TABLE `staff_directory` (
-	`staff_id` INT(11) NOT NULL,
-	`first_name` VARCHAR(1) NULL COLLATE 'utf8mb4_uca1400_ai_ci',
-	`last_name` VARCHAR(1) NULL COLLATE 'utf8mb4_uca1400_ai_ci',
-	`role_id` INT(11) NULL,
-	`dept_id` INT(11) NULL
-);
-
--- Removing temporary table and create final VIEW structure
-DROP TABLE IF EXISTS `patient_contact`;
-CREATE ALGORITHM=UNDEFINED SQL SECURITY DEFINER VIEW `patient_contact` AS SELECT patient_id, first_name, last_name, birth_date, gender, phone, address
-  FROM patients 
-;
-
--- Removing temporary table and create final VIEW structure
-DROP TABLE IF EXISTS `staff_directory`;
-CREATE ALGORITHM=UNDEFINED SQL SECURITY DEFINER VIEW `staff_directory` AS SELECT staff_id, first_name, last_name, role_id, dept_id
-  FROM staff 
-;
 
 /*!40103 SET TIME_ZONE=IFNULL(@OLD_TIME_ZONE, 'system') */;
 /*!40101 SET SQL_MODE=IFNULL(@OLD_SQL_MODE, '') */;

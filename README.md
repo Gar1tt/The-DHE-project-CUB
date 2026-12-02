@@ -1,163 +1,248 @@
-# Hospital Database: Authentication and Access Control
+A project for area 5, "Authentication and access control" for the [MariaDB student database projects, 2026-09](https://mariadb.org/bachelor_hackathon_2026-09/).
 
-This database course project uses MariaDB 13.1 and a Python command-line app to demonstrate hospital access control on generated data. The **Hospital Keycard Terminal** gives every account the same menu, but the database decides which actions succeed. The app shows the signed-in account, its active role, the TLS connection details, and a live read-access keycard.
+# A hospital database that is secure by configuration, and attacks that prove it
 
-**Team:** Enrico, Dushko, and Huseyn.
+![attack-suite](https://github.com/Gar1tt/The-best-DB-project/actions/workflows/ci.yml/badge.svg)
 
-## Access model
+**MariaDB 13.1.2** (official image `mariadb:13.1.2`, pinned). Constructor University, team of three.
 
-The doctor, nurse, and receptionist inherit `hospital_staff`. It gives them schema-wide `SELECT` with explicit `DENY` exceptions for tables such as `accounts`, `staff`, and `audit_log`. The receptionist has extra denials on `patients` and `medical_records`; the hospital admin has separate denials that protect existing audit rows. See the [full privilege matrix](DATABASE_SETUP.md#52-roles-grants-and-denies) and the [MariaDB `DENY` reference](https://mariadb.com/docs/server/reference/sql-statements/account-management-sql-statements/deny).
+## What it is, and what we found
 
-| Login | Default role | Example allowed action | Example blocked action |
-|---|---|---|---|
-| `dr_test` | `doctor` | Read and add medical records | Read the `accounts` table |
-| `nurse_test` | `nurse` | Read medical records and book appointments | Add a medical record |
-| `reception_test` | `receptionist` | Look up and update contact details through `patient_contact` | Read insurance numbers or medical records |
-| `admin_test` | `hospital_admin` | Read the audit log | Update or delete existing audit rows |
+A hospital records database (patients, appointments, diagnoses, staff) whose protection comes from
+the **server configuration**, not from the application:
 
-The `patient_contact` and `staff_directory` views expose selected columns without giving staff access to the underlying tables where those tables are denied. The schema's `roles` and `permissions` tables describe the model; the enforcement comes from MariaDB roles, `GRANT`, `DENY`, and the view definitions, not from those tables or Python menu logic.
+* **Roles and `DENY` do the work.** Six roles; people hold only a role. "Everything in the schema
+  except these tables and these columns" is a few lines of `DENY`, not a list of grants per table and column.
+* **No password in any file.** Logins use named methods (ED25519, PARSEC, `unix_socket`); passwords are
+  generated at start-up and shown once. `root` has no password at all.
+* **TLS is verified, not assumed.** Own CA, no plaintext connections, and tests that check the
+  certificate chain, the host name and the bytes on the wire.
+* **Every control has an attack.** 63 tests attack the running server. Where a control can be
+  removed safely, the test removes it, shows the attack working, and puts it back
+  ([attack report](reports/attack-report.md)).
 
-## Set up from scratch
+![The same keycard command for four roles. The database, not the application, decides which doors open.](docs/img/keycards.png)
 
-Use a Bash shell with Git, Docker with Compose v2, OpenSSL 3, and Python 3.10 or newer with `venv`. After cloning, run all shell commands from the repository root. Use a fresh demo database volume and keep the service local; the supplied Compose file publishes MariaDB only on `127.0.0.1:3306`.
+What we learned about MariaDB 13.1.2 while attacking it (details and reproductions in the
+[DENY tutorial](docs/DENY_TUTORIAL.md)):
 
-### Start MariaDB
+1. **A new `DENY` on a role that other roles inherit is not enforced until `FLUSH PRIVILEGES`.** The
+   statement succeeds and `SHOW GRANTS` lists it, but a user of the inheriting role still reads the
+   table. We measured when it happens and when it does not ([table](docs/DENY_TUTORIAL.md#limits)). Every
+   script here ends with `FLUSH PRIVILEGES` and the tests check the refusal as the affected user.
+2. **A `DENY` is tied to a name.** After `RENAME TABLE` the rows are readable again, and a new table falls
+   under the schema-wide grant until somebody classifies it.
+3. **A view leaks a denied column** because it runs with its creator's rights. The first version of this
+   project used two views for this very purpose; they are gone.
+4. **`DENY ... TO PUBLIC` binds root.** We use it so that not even the administrator can rewrite the
+   live audit trail. Root can still `REVOKE DENY`, and the audit log records that.
+5. **ED25519 verifiers are unsalted, PARSEC verifiers are salted.** Two users with the same password
+   have identical entries in `mysql.global_priv` under ED25519 and different ones under PARSEC.
+6. **`password_reuse_check` remembers a password after `DROP USER`.**
+7. **Cost.** Opening a TLS connection takes roughly two and a half times as long as a plaintext one
+   (1.9 ms → 5.1 ms in the committed run), and ED25519 adds another 10–15 % over a native password.
+   Per-query time with 100 column denies on another table, or a column deny on the queried table, is
+   indistinguishable from none: every variant sits inside the 0.28–0.32 ms spread between rounds
+   ([benchmark](reports/benchmark.md)). Absolute times move by up to about 30 % between runs on a busy
+   machine, so compare variants inside one run, never across runs.
 
-```bash
+## Quick start
+
+You need **Docker with Compose v2** and **Python 3.10 or newer**. Nothing else; Python packages go
+into a `.venv/` inside the project folder. On Windows use `py demo.py ...` instead of `python3 demo.py ...`.
+
+```
 git clone https://github.com/Gar1tt/The-best-DB-project.git
 cd The-best-DB-project
-(umask 077; cp -n .env.example .env)
+python3 demo.py up          # certificates, server, data, roles, logins (about a minute the first time)
 ```
 
-Open `.env` and replace `change-me` with a strong local password for MariaDB root. Keep `.env` private and out of Git. Start the container and check that MariaDB is ready before importing the schema.
+`up` ends by printing the demo logins once (20 random characters each, stored nowhere):
 
-```bash
-docker compose up -d --build
-docker compose exec db healthcheck.sh --connect --innodb_initialized
+```
+MariaDB 13.1.2-MariaDB is ready: 200 patients, 6 audit triggers.
+
+Demo logins. Shown once and not saved anywhere:
+
+  dr_test         doctor          ed25519  <random>
+  nurse_test      nurse           ed25519  <random>
+  reception_test  receptionist    ed25519  <random>
+  admin_test      hospital_admin  ed25519  <random>
+  auditor_test    auditor         parsec   <random>
 ```
 
-If the [MariaDB readiness check](https://mariadb.com/docs/server/server-management/automated-mariadb-deployment-and-administration/docker-and-mariadb/using-healthcheck-sh) fails while the server is starting, check `docker compose logs db` and retry. The base Compose file builds from MariaDB's upstream 13.1 directory; it does not pin an exact patch release.
-
-### Import the schema and roles
-
-Compose creates an empty `hospital` database. Run this import **once** to load the schema and generated data first, then the roles and demo accounts. Enter your `.env` root password when prompted.
-
-```bash
-docker compose cp hospital_full.sql db:/tmp/hospital_full.sql
-docker compose cp database/02_roles_grants.sql db:/tmp/02_roles_grants.sql
-docker compose exec db mariadb -u root -p --abort-source-on-error \
-  -e $'SOURCE /tmp/hospital_full.sql\nSOURCE /tmp/02_roles_grants.sql\nSELECT VERSION() AS mariadb_version;\nSELECT COUNT(*) AS patients FROM hospital.patients;'
-```
-
-Check that the command finishes without SQL errors, reports MariaDB `13.1.x`, and shows **200 patients**. Do not rerun the dump against a populated database. For a restore rather than a fresh install, see [database restore notes](DATABASE_SETUP.md#7-restoring-the-database).
-
-### Configure the ED25519 accounts
-
-```bash
-bash security/setup-hospital-users.sh
-```
-
-Enter your root password, then choose a password for each of the four demo accounts. Use at least eight characters; the script accepts letters, numbers, and `_!@#%^.*-`. It switches both account host definitions to ED25519 with `REQUIRE SSL`, without changing their roles. Rerunning `02_roles_grants.sql` resets the accounts to their initial demo passwords, so rerun the authentication setup if you reapply the role script.
-
-At this point, you can verify the base server setup using the repository's read-only integration suite. Run this before the next step: the suite uses MariaDB's native client TLS verification, while the app below uses a separate, explicitly trusted CA. Enter the four demo passwords in the order prompted.
-
-```bash
-bash security/tests/hospital-integration-tests.sh
-```
-
-The expected summary is `19 passed, 0 failed`. These checks cover default roles, allowed and denied queries, verified TLS, and refusal of logins without TLS. See the [security setup notes](security/README.md) for details.
-
-### Configure TLS for the Python app
-
-The app verifies the server certificate against a trusted CA and checks that it matches the host you connect to. Generate a local demo CA and a server certificate for `127.0.0.1` and `localhost`. Keep the CA key and server key private; the repository ignores `certs/`.
-
-```bash
-mkdir -p certs
-(
-  set -e
-  umask 077
-  openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 365 \
-    -subj '/CN=Hospital Demo CA' \
-    -addext 'basicConstraints=critical,CA:TRUE' \
-    -addext 'keyUsage=critical,keyCertSign,cRLSign' \
-    -keyout certs/ca.key -out certs/ca.pem
-  openssl req -new -newkey rsa:2048 -nodes \
-    -subj '/CN=localhost' -addext 'subjectAltName=DNS:localhost,IP:127.0.0.1' \
-    -keyout certs/server.key -out certs/server.csr
-  openssl x509 -req -in certs/server.csr -CA certs/ca.pem -CAkey certs/ca.key \
-    -CAcreateserial -days 90 -sha256 -copy_extensions copy -out certs/server.pem
-)
-```
-
-Copy the public CA certificate, the server certificate, and the server key into the database volume. Do **not** copy `certs/ca.key`. The override restarts MariaDB with these files and keeps the imported data and accounts.
-
-```bash
-docker compose exec -T -u root db mkdir -p /var/lib/mysql/hospital-tls
-docker compose cp certs/ca.pem db:/var/lib/mysql/hospital-tls/
-docker compose cp certs/server.pem db:/var/lib/mysql/hospital-tls/
-docker compose cp certs/server.key db:/var/lib/mysql/hospital-tls/
-docker compose exec -T -u root db chown -R mysql:mysql /var/lib/mysql/hospital-tls
-docker compose exec -T -u root db chmod 600 /var/lib/mysql/hospital-tls/server.key
-docker compose -f docker-compose.yml -f app/compose.tls.yml up -d
-docker compose exec db healthcheck.sh --connect --innodb_initialized
-```
-
-Use both Compose files on later `up` commands so the server keeps using the demo certificate. For an existing server with a certificate you already trust, use its CA file and the hostname on its certificate instead of generating new ones.
-
-### Run the terminal app
-
-```bash
-python3 -m venv .venv
-.venv/bin/python -m pip install -r app/requirements.txt
-.venv/bin/python app/hospital.py --ca certs/ca.pem --user reception_test
-```
-
-Enter the receptionist password from the ED25519 setup. The app should show `role receptionist`, a TLS version and cipher, and confirmation that the certificate matched the supplied CA and host. Add `keycard` to print the read-access card and exit, or `connection` to show only the connection details.
-
-## Demo walkthrough
-
-Try the same action with different accounts so it is clear that MariaDB enforces the permissions. Use patient ID `1` and staff ID `1` for actions that need IDs. Writes require confirmation and change the generated demo data.
-
-1. **Reception:** Open the keycard. `patient_contact` should show `OPEN`; `patients` and `medical_records` should show `LOCKED`. Use `Find a patient`, then try `Insurance number of a patient` with the same account.
-2. **Doctor and nurse:** Choose `Add a diagnosis` as `dr_test`, then try that same menu action as `nurse_test`. The doctor can save it; MariaDB refuses the nurse. The nurse can still read medical records and choose `Book an appointment`.
-3. **Admin:** Open `Login history (audit log)` as `admin_test`. The log is readable, but the role's denials protect existing rows from edits and deletions. The app does not offer an audit-log editing action.
-
-## What each control protects
-
-| Control | What the team checked | Expected outcome or recorded result |
-|---|---|---|
-| ED25519 authentication | Sign in with an incorrect password | MariaDB refuses the login. All four configured accounts can sign in with their correct passwords. |
-| Server-side `REQUIRE SSL` | Connect without TLS using a valid demo account | MariaDB refuses the login, even with the correct password. |
-| Client-side certificate verification | Connect with an unrelated CA or a hostname not listed on the certificate | The Python client refuses the connection. A correct connection shows the TLS version and cipher. |
-| Database roles | Try adding a diagnosis as a nurse or using an admin role not assigned to the user | MariaDB refuses the write or role activation. |
-| Inherited `DENY` | Verify that a conflicting grant does not give the doctor read access to `accounts` after privileges are reloaded | The explicit denial still wins. |
-| Restricted views | Look up a patient as reception, then request insurance details from the base table | The contact view works; the base-table lookup is denied. |
-| Audit-log `DENY` | Verify that the hospital admin can read audit history but cannot update or delete existing rows | Reads work; the tested changes are denied. |
-
-See [security test results](security/results.md) and [database test notes](DATABASE_SETUP.md#6-testing) for the underlying evidence. The Python app was also verified on a local MariaDB 13.1.1 server with all four accounts, including rejection of an incorrect password, an unrelated CA and a mismatched hostname. The [app pull request](https://github.com/Gar1tt/The-best-DB-project/pull/6) records that the Docker TLS override was not part of that test run. The SQL access-test file contains a mix of accounts and some state-changing checks; do not run the entire file as root or against a database you need to keep.
-
-## What remains unprotected
-
-- **Row access:** The project does not enforce per-patient access. For example, reception can update contact information for any patient through the contact view.
-- **New tables:** The inherited schema-wide read grant covers new tables unless their access is explicitly restricted. Review privileges when adding a table.
-- **Privilege changes:** Testing on 13.1.1 and 13.1.2 found that some privilege changes were not enforced as expected until a privilege reload. The setup SQL ends with `FLUSH PRIVILEGES`; repeat it after access-control changes and verify the affected roles.
-- **Audit integrity and root:** The hospital admin can still insert audit rows. MariaDB root is not constrained by the hospital roles. This is not a tamper-proof audit system.
-- **Production security:** This is a local demo, not a deployment for real patient data. It does not provide individual staff identity management, credential rotation, or operational monitoring.
-
-## Troubleshooting
-
-- **Port in use:** Free host port `3306`, or change only the host-side port in `docker-compose.yml` and pass `--port` to the app. Keep the host binding on `127.0.0.1`.
-- **Login denied:** Use a demo account and the password entered during ED25519 setup, not the root password. If you reapplied the role script, run the auth setup again.
-- **Certificate verification failed:** Check that the override is active, the certificate is current, and `--ca` points to the correct CA. Use `127.0.0.1` or `localhost` with the certificates above. Do not disable verification.
-- **Returning to a running setup:** `docker compose stop db` preserves your data. Restart with both Compose files. Editing `.env` does not change the root password on an already initialized volume.
-
-## Repository guide
-
-| Path | Purpose |
+| Command | What it does |
 |---|---|
-| [`hospital_full.sql`](hospital_full.sql) | Schema, generated data, and views |
-| [`database/02_roles_grants.sql`](database/02_roles_grants.sql) | Roles, test accounts, grants, and denies |
-| [`database/03_access_tests.sql`](database/03_access_tests.sql) | SQL permission checks and documented limitations |
-| [`security/`](security/) | ED25519 setup, integration tests, and test notes |
-| [`app/`](app/) | Python terminal app, dependency file, and TLS Compose override |
-| [`DATABASE_SETUP.md`](DATABASE_SETUP.md) | Schema details, privilege matrix, restore steps, and SQL test results |
+| `python3 demo.py app` | Opens the Keycard Terminal. Log in as a role and try every door; the database answers. |
+| `python3 demo.py app keycard --user reception_test` | Prints that login's keycard and exits. |
+| `python3 demo.py test` | Attacks every control (63 tests, under a minute) and writes `reports/attack-report.md`. |
+| `python3 demo.py test --repeat 5` | Runs the whole suite five times and fails if any outcome differs. |
+| `python3 demo.py bench` | Times logins and queries, repeated rounds, and writes `reports/benchmark.md` and `.svg`. |
+| `python3 demo.py tutorial` | A guided `DENY` walk-through on a scratch schema. |
+| `python3 demo.py passwords` | New passwords for the demo logins (`up --ask` lets you type your own). |
+| `python3 demo.py down` | Stops the server (`--volumes` also erases the database). |
+
+If port 3306 is taken, `export HOSPITAL_DB_PORT=3307` before every command. The server listens on
+`127.0.0.1` only. The certificates last 90 days; `demo.py` tells you how to renew them.
+
+The same commands run in [GitHub Actions](.github/workflows/ci.yml) on every push (`up`, `test --repeat 3`,
+`bench`), so a fresh server reproduces the results without any local state.
+
+## How the pieces fit
+
+```mermaid
+flowchart LR
+    app["Keycard Terminal<br/>app/hospital.py<br/>no access rules inside"]
+    tests["Attack suite<br/>tests/"]
+    subgraph docker["Docker: mariadb:13.1.2"]
+      tls["TLS 1.2/1.3, own CA<br/>require_secure_transport"]
+      auth["ed25519 / parsec / unix_socket<br/>password policy, lock-out"]
+      rbac["roles + DENY"]
+      data[("hospital<br/>hospital_audit")]
+      log[["server_audit log"]]
+    end
+    app -- "verified TLS" --> tls
+    tests -- "verified TLS, and deliberately wrong clients" --> tls
+    tests -. "root over unix_socket (docker exec)" .-> auth
+    tls --> auth --> rbac --> data
+    rbac -. "every statement and error" .-> log
+```
+
+What runs when the container starts for the first time (in this order, from `docker-entrypoint-initdb.d`):
+
+| File | Does |
+|---|---|
+| `database/00_plugins.sql` | Installs `auth_ed25519`, `auth_parsec`, `simple_password_check`, `password_reuse_check`, `server_audit` |
+| `hospital_full.sql` | Creates the `hospital` schema and loads about 2,300 rows of fake data |
+| `database/02_roles_grants.sql` | Six roles, their grants and every `DENY` (no logins, no passwords) |
+| `database/03_audit.sql` | The `hospital_audit` schema, six triggers with a locked definer, `DENY ... TO PUBLIC` |
+| `database/99_root_socket.sql` | Switches `root` to `unix_socket`; the bootstrap password stops working |
+
+`demo.py up` then creates the five demo logins with `CREATE USER ... IDENTIFIED VIA ... REQUIRE SSL`.
+
+## Who can do what
+
+Measured on the running server by one real login per role, using probes that change nothing
+(S select, I insert, U update, D delete; – nothing). This table is generated into the
+[attack report](reports/attack-report.md) on every run.
+
+| Object | doctor | nurse | receptionist | hospital_admin | auditor |
+|---|---|---|---|---|---|
+| patients (name, phone, ...) | S | S | SIU | SIUD | – |
+| patients.insurance_no | S | S | – | SIU | – |
+| appointments | S | SIU | SIU | SIUD | – |
+| medical_records | SIU | S | – | – | – |
+| medical_records: change patient_id, staff_id or record_date | – | – | – | – | – |
+| staff (name, role, department) | S | S | S | SIUD | – |
+| staff.email, hire_date | – | – | – | SIU | – |
+| departments, roles | S | S | S | SIUD | – |
+| accounts (user name, active) | – | – | – | SIUD | – |
+| accounts.password_hash | – | – | – | – | – |
+| permissions, role_permissions | – | – | – | SIUD | – |
+| audit_log (imported history) | – | – | – | S | S |
+| hospital_audit.events (live trail) | – | – | – | S | S |
+
+## Which control stops which attack, and what is left
+
+Each row is backed by tests in `tests/`; "without" means the test took that control away and the attack worked.
+
+| Attack | Control | Result with the control | What remains unprotected |
+|---|---|---|---|
+| Guess a password | `max_password_errors=5` | After 5 failures the right password is refused too (error 4150); without the limit the same guesses end in a login | An attacker can lock a real user out until `FLUSH PRIVILEGES` |
+| Set a weak or reused password | `simple_password_check` (12+), `password_reuse_check`, `strict_password_validation` | Refused (1819); a pre-hashed value is refused (1290); history survives `DROP USER` | No dictionary check |
+| Reach root | `unix_socket` for root, no network root | Another OS user: error 1698; TCP: refused | Whoever is OS `root` in the container (or can `docker exec`) is database root |
+| Log in unencrypted | `require_secure_transport`, `REQUIRE SSL` on every account | Refused (3159 / 1045), and the account rule holds even with the server switch off | – |
+| Read the traffic | TLS 1.2/1.3 | A recorder sees the query and the diagnosis without TLS, neither with it | Data at rest and backups are not encrypted |
+| Pose as the server | Client verifies CA and host name (`app/secure_connect.py`) | Unknown CA and wrong host name both abort before a password is sent | A client that does not verify still connects (the tests show one); the server cannot force clients to verify |
+| Steal `mysql.global_priv` | PARSEC (salted) for the auditor | Identical passwords give different entries | ED25519 and native entries are unsalted, so equal passwords are visible |
+| Former employee, expired password | `ACCOUNT LOCK`, `PASSWORD EXPIRE` | 4151, 1820 | Locking is manual |
+| Open too many sessions | `MAX_USER_CONNECTIONS` | 1226 | – |
+| Take another role | role membership | `SET ROLE hospital_admin` as doctor: 1959 | – |
+| Change the rules | no administrative privileges on roles | `GRANT`, `REVOKE DENY`, `CREATE USER`, `SET GLOBAL`: refused | – |
+| Read `accounts` | `DENY` under a schema-wide `GRANT` | Refused (1142); without the `DENY` the same query returns rows | A new table is readable until classified (a test fails until it is) |
+| Read or change one column | Column `DENY` (`insurance_no`, `email`, `password_hash`, ...) | Direct read, `SELECT *`, `WHERE`, `ORDER BY`, `UNION`, subquery, `UPDATE`, `INSERT` all refused (1143); column absent from `information_schema` | `SHOW CREATE TABLE` still shows the column name; a root-owned view would leak the values |
+| Undo a `DENY` with a `GRANT` | `DENY` beats `GRANT` | Grant on role, user, schema and `*.*`: still refused | Only `REVOKE DENY` removes it |
+| Rewrite history | `DENY` on `audit_log`; `DENY ... TO PUBLIC` on `hospital_audit` | An administrator holding `ALL PRIVILEGES` and even root: refused (1142 / 1044) | Root can `REVOKE DENY`; it is logged, not impossible |
+| Move or backdate a record | Column `DENY` on `medical_records` | Doctor's `UPDATE` of `patient_id`, `staff_id`, `record_date`: 1143 | A doctor can still edit diagnosis text; the trigger log records who |
+| Act without a trace | Triggers + `server_audit` | Changes logged with the real caller; refused attempts and failed logins logged with error codes; passwords masked | The log is on the same server; ship it elsewhere in production |
+| Change many rows | – | – | Not stopped: there is no row-level security; a receptionist may update all patients |
+| New `DENY` on an inherited role | `FLUSH PRIVILEGES` in every script | Enforced after the flush | **Not enforced before it** (MariaDB 13.1.2) |
+
+## The data model and why it looks like this
+
+Ten business tables in `hospital`, one log schema `hospital_audit`; the entity-relationship diagram, the
+reasoning per table, the decision to drop the views, and why the administrator cannot read diagnoses are in
+[docs/DESIGN.md](docs/DESIGN.md). Short version: every sensitive thing is either a whole table (`accounts`,
+`audit_log`, `permissions`, `role_permissions`) or a single column (`insurance_no`, `email`, `hire_date`,
+`password_hash`) so that it can be removed from an otherwise readable table with one `DENY`. The
+`role_permissions` table records the intended policy and a test compares it with what the server allows, so
+the schema cannot disagree with the privileges.
+
+## How it was made
+
+1. **Audit the first version** against the area's goals. We attacked the earlier submission by hand
+   (published demo passwords, plaintext logins accepted, an administrator who could forge the audit log
+   and read diagnoses, a view that leaked a column) and wrote down what worked.
+2. **Fix it, one control at a time**, and give each control a test that attacks it.
+3. **Measure instead of trusting the documentation.** The limits above were found by experiments
+   against the server, then turned into tests that notice if a newer server changes them.
+4. **Make it reproducible.** One command starts everything from a pinned image. The suite runs
+   `--repeat 3` in CI and compares the outcomes of the runs.
+
+What changed from the first version:
+
+| First version | Now |
+|---|---|
+| Demo passwords in the repository; `02_roles_grants.sql` could silently replace them | No password anywhere; logins are created by `demo.py` with random passwords |
+| Root password in `.env`, `root@'%'` | `root` on `unix_socket`, `localhost` only |
+| Plaintext logins accepted, unlimited guesses, no password policy | `require_secure_transport`, `REQUIRE SSL`, `max_password_errors=5`, two password plugins |
+| Administrator could read and write diagnoses, forge the audit log, overwrite hashes | Those are `DENY`s that survive a careless `GRANT ALL` |
+| Two views to hide columns (they leak) | Column `DENY`; the suite fails if a view appears |
+| 19 happy-path checks | 63 attack tests with a control-removed comparison, repeated runs, a live access matrix |
+| ~15 manual steps, unpinned image build | `python3 demo.py up`, image `mariadb:13.1.2` |
+| Screenshots of an old model | Screenshot generated from the current server |
+
+**Method of the measurements.** Attack tests compare the same attack with the control removed and in place.
+The benchmark changes one variable at a time, interleaves the variants in shuffled order inside each
+round, discards a warm-up round, and reports the median of five round medians with the lowest and highest
+round, so the reader sees the spread. The numbers describe one machine; run `python3 demo.py bench` to get yours.
+
+![Median time per connection and per query](reports/benchmark.svg)
+
+## Limits of this project
+
+* The `DENY` behaviours listed above, in particular the flush requirement, are what we measured on 13.1.2 only.
+* Data at rest, backups, row-level security and an off-box audit log are out of scope.
+* The certificates come from a throw-away CA made by `demo.py`; production needs a real CA and renewal.
+* The Python client has no PARSEC support, so the auditor login works only with the `mariadb` client.
+* The official image's `healthcheck` accounts use a native password hash. They have `USAGE` only and answer from
+  inside the container.
+* The data is fake (Mockaroo).
+
+## Team
+
+| Member | Contribution |
+|---|---|
+| Huseyn Bakir Amirli | `DENY` access model, documentation, Keycard Terminal application |
+| Enrico Prado | Docker set-up, ED25519 and TLS set-up, hardening and tests |
+| Dushko Novakoski | Database scripts, data set, set-up documentation |
+
+## Repository
+
+```
+demo.py                     one command for everything (up, app, test, bench, tutorial, down)
+docker-compose.yml          pinned server and its security options
+hospital_full.sql           schema and fake data
+database/                   plugins, roles and DENY rules, audit triggers, root switch
+app/                        the Keycard Terminal (verified TLS, parameterised queries)
+tests/                      the attack suite, the matrix and the benchmark
+examples/                   the DENY tutorial and its expected transcript
+docs/                       DENY tutorial, design notes, screenshot
+reports/                    attack report and benchmark, regenerated by the commands above
+.github/workflows/ci.yml    the same commands on every push
+```
+
+## References
+
+* [MariaDB student database projects, 2026-09, area 5](https://mariadb.org/bachelor_hackathon_2026-09/#5-authentication-and-access-control)
+* [`DENY` in the MariaDB documentation](https://mariadb.com/docs/server/reference/sql-statements/account-management-sql-statements/deny)
