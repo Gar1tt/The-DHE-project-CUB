@@ -59,8 +59,8 @@ You need:
 On Windows use `py demo.py ...` instead of `python3 demo.py ...`.
 
 ```
-git clone https://github.com/Gar1tt/The-best-DB-project.git
-cd The-best-DB-project
+git clone https://github.com/Gar1tt/The-DHE-project-CUB.git
+cd The-DHE-project-CUB
 python3 demo.py up          # certificates, server, data, roles, logins (about a minute the first time)
 ```
 
