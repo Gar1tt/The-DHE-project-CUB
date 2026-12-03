@@ -155,7 +155,30 @@ class Repository(AttackCase):
             self.assertIn(line, readme, "README.md is out of date; copy the matrix from "
                                         "reports/attack-report.md")
 
-    def test_readme_names_the_area_on_its_first_line(self):
-        first = (ROOT / "README.md").read_text(encoding="utf-8").splitlines()[0]
-        self.assertIn("area 5", first)
-        self.assertIn("https://mariadb.org/bachelor_hackathon_2026-09/", first)
+    def test_readme_agrees_with_the_files_it_shows(self):
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+
+        with self.subTest("area on the first line"):
+            first = readme.splitlines()[0]
+            self.assertIn("area 5", first)
+            self.assertIn("https://mariadb.org/bachelor_hackathon_2026-09/", first)
+
+        with self.subTest("ER diagram is the one in docs/DESIGN.md, one entity per table"):
+            diagram = re.compile(r"```mermaid\n(erDiagram\n.*?)\n```", re.S)
+            design = (ROOT / "docs" / "DESIGN.md").read_text(encoding="utf-8")
+            in_readme, in_design = diagram.findall(readme), diagram.findall(design)
+            self.assertEqual((len(in_readme), len(in_design)), (1, 1))
+            self.assertEqual(in_readme, in_design)
+            for table in CLASSIFICATION:
+                self.assertRegex(in_readme[0], r"\n    %s \{\n" % table, "no entity for " + table)
+
+        with self.subTest("tutorial excerpts are copied from the committed transcript"):
+            transcript = (ROOT / "examples" / "deny_tutorial.expected.txt").read_text(encoding="utf-8")
+            excerpts = re.findall(r"<!-- transcript -->\n```\n(.*?)\n```\n<!-- /transcript -->", readme, re.S)
+            self.assertGreaterEqual(len(excerpts), 2)
+            for excerpt in excerpts:
+                self.assertIn(excerpt, transcript, "README excerpt is not in the committed transcript")
+
+        with self.subTest("every script at the top level is described"):
+            for path in [*ROOT.glob("*.py"), ROOT / "requirements.txt"]:
+                self.assertIn(path.name + " ", readme, "%s is not in the repository section" % path.name)

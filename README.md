@@ -46,14 +46,97 @@ What we learned about MariaDB 13.1.2 while attacking it (details and reproductio
    ([benchmark](reports/benchmark.md)). Absolute times move by up to about 30 % between runs on a busy
    machine, so compare variants inside one run, never across runs.
 
+<details>
+<summary>What <code>demo.py tutorial</code> prints (two excerpts; the full transcript is in <a href="examples/deny_tutorial.expected.txt">examples/deny_tutorial.expected.txt</a>)</summary>
+
+`DENY` wins over a later `GRANT`, and a refusal is an ordinary error 1142:
+
+<!-- transcript -->
+```
+-- ===== STEP 2: take one table out again =====
+-- Without DENY you would have to drop the schema grant and list every other
+-- table by hand, and remember to do it again for each new table.
+> DENY SELECT ON deny_demo.salaries TO deny_demo_staff;
+> SET SESSION AUTHORIZATION deny_demo_anna@localhost;
+> SET ROLE deny_demo_staff;
+-- EXPECTED ERROR 1142: the table is excluded.
+> SELECT * FROM deny_demo.salaries;
+ERROR 1142: SELECT command denied to user 'deny_demo_anna'@'localhost' for table `deny_demo`.`salaries`
+-- The rest of the schema still works.
+> SELECT * FROM deny_demo.visits;
++----+------------+----------+
+| id | patient_id | reason   |
++----+------------+----------+
+|  1 |          1 | check-up |
++----+------------+----------+
+-- (back as the administrator)
+
+-- ===== STEP 3: DENY wins over GRANT =====
+-- REVOKE would only remove a privilege until somebody grants it again.
+-- A DENY stays in force whatever is granted later.
+> GRANT SELECT ON deny_demo.salaries TO deny_demo_staff;
+> GRANT SELECT ON deny_demo.salaries TO deny_demo_anna@localhost;
+> SET SESSION AUTHORIZATION deny_demo_anna@localhost;
+> SET ROLE deny_demo_staff;
+-- EXPECTED ERROR 1142: still refused.
+> SELECT * FROM deny_demo.salaries;
+ERROR 1142: SELECT command denied to user 'deny_demo_anna'@'localhost' for table `deny_demo`.`salaries`
+-- (back as the administrator)
+```
+<!-- /transcript -->
+
+The first limit: a new `DENY` on an inherited role is accepted but not enforced until `FLUSH PRIVILEGES`:
+
+<!-- transcript -->
+```
+-- ===== LIMIT 1: the first DENY on an INHERITED role (seen on 13.1.2) =====
+-- Anna's role "clerk" inherits "base", which has a grant but no DENY yet.
+> CREATE ROLE deny_demo_base;
+> CREATE ROLE deny_demo_clerk;
+> GRANT SELECT ON deny_demo.* TO deny_demo_base;
+> GRANT deny_demo_base TO deny_demo_clerk;
+> GRANT deny_demo_clerk TO deny_demo_anna@localhost;
+> FLUSH PRIVILEGES;
+-- Now deny one table to "base", the role at the bottom of the chain.
+> DENY SELECT ON deny_demo.visits TO deny_demo_base;
+> SET SESSION AUTHORIZATION deny_demo_anna@localhost;
+> SET ROLE deny_demo_clerk;
+-- On 13.1.2 this STILL RETURNS ROWS, although the DENY was accepted.
+> SELECT * FROM deny_demo.visits;
++----+------------+----------+
+| id | patient_id | reason   |
++----+------------+----------+
+|  1 |          1 | check-up |
++----+------------+----------+
+-- (back as the administrator)
+> FLUSH PRIVILEGES;
+> SET SESSION AUTHORIZATION deny_demo_anna@localhost;
+> SET ROLE deny_demo_clerk;
+-- EXPECTED ERROR 1142: after FLUSH PRIVILEGES it holds.
+> SELECT * FROM deny_demo.visits;
+ERROR 1142: SELECT command denied to user 'deny_demo_anna'@'localhost' for table `deny_demo`.`visits`
+-- (back as the administrator)
+-- Rule for your scripts: end every change to roles or denies with
+-- FLUSH PRIVILEGES, then TEST the refusal as the affected user.
+-- (If a role in the chain already denies SELECT in the same database, a new
+-- DENY is enforced at once. Whether that is the case is easy to forget, so
+-- do not rely on it. docs/DENY_TUTORIAL.md has the full table.)
+```
+<!-- /transcript -->
+
+The excerpts are copied from the committed transcript, and a test fails if they drift from it.
+</details>
+
 ## Quick start
 
 You need:
 
 * **Docker** (Engine or Desktop, running) with **Compose v2**: `docker compose version` must work.
 * **Python 3.10 or newer** with the `venv` module (on Debian/Ubuntu: `sudo apt install python3-venv`).
-* **Internet access on the first run**: Docker pulls `mariadb:13.1.2`, pip installs three packages
-  (`requirements.txt`, pinned) into a `.venv/` inside the project folder.
+* **Internet access on the first run**: Docker pulls `mariadb:13.1.2` (the official image on Docker Hub, digest
+  `sha256:b7738e01f283ab4d79d96777a587bb8dc2ad057554a11231e7c8d363a5892e6d`; the tag pulls on a clean machine and
+  the GitHub CI pulls it on every run), pip installs three packages (`requirements.txt`, pinned) into a
+  `.venv/` inside the project folder.
 * About 1 GB of disk and a free port 3306 on localhost. Nothing else, and no database installed on the host.
 
 On Windows use `py demo.py ...` instead of `python3 demo.py ...`.
@@ -120,7 +203,7 @@ password `up` printed. Try `SELECT insurance_no FROM hospital.patients;` as `rec
 | Want a clean slate | `python3 demo.py down --volumes`, delete `certs/` and `.venv/`, then `up` |
 | Certificate expired (after 90 days) | `python3 demo.py down`, delete `certs/`, `up` (data is kept) |
 | `ensurepip` or `venv` error | Install the `venv` module for your Python (see above) |
-| `manifest unknown` or `not found` when Docker pulls `mariadb:13.1.2` | That tag is not published (yet) on your registry. Pick an existing 13.1 tag from [Docker Hub](https://hub.docker.com/_/mariadb/tags) and run `export MARIADB_IMAGE=mariadb:<tag>` before **every** command. `docker-compose.yml` uses it for both services, and the suite reports the server version it actually tested |
+| `manifest unknown` or `not found` when Docker pulls `mariadb:13.1.2` | The tag exists on Docker Hub, so this means your registry mirror or a company proxy does not have it. Pick an existing 13.1 tag from [Docker Hub](https://hub.docker.com/_/mariadb/tags) and run `export MARIADB_IMAGE=mariadb:<tag>` (`set` in cmd, `$env:` in PowerShell) before **every** command. `docker-compose.yml` uses it for both services, and the suite reports the server version it actually tested |
 
 The same commands run in [GitHub Actions](.github/workflows/ci.yml) on every push (`up`, `test --repeat 3`,
 `bench`), so a fresh server reproduces the results without any local state.
@@ -207,13 +290,96 @@ Each row is backed by tests in `tests/`; "without" means the test took that cont
 
 ## The data model and why it looks like this
 
-Ten business tables in `hospital`, one log schema `hospital_audit`; the entity-relationship diagram, the
-reasoning per table, the decision to drop the views, and why the administrator cannot read diagnoses are in
-[docs/DESIGN.md](docs/DESIGN.md). Short version: every sensitive thing is either a whole table (`accounts`,
-`audit_log`, `permissions`, `role_permissions`) or a single column (`insurance_no`, `email`, `hire_date`,
-`password_hash`) so that it can be removed from an otherwise readable table with one `DENY`. The
+Ten business tables in `hospital`, one log schema `hospital_audit`. Every relationship is a foreign key and
+nothing is stored twice. The comments mark the columns that are removed from an otherwise readable table
+with one column `DENY`:
+
+```mermaid
+erDiagram
+    departments ||--o{ staff : employs
+    roles ||--o{ staff : "job role"
+    roles ||--o{ role_permissions : has
+    permissions ||--o{ role_permissions : "granted in"
+    staff ||--o| accounts : "may have"
+    accounts ||--o{ audit_log : "login history"
+    patients ||--o{ appointments : books
+    staff ||--o{ appointments : attends
+    patients ||--o{ medical_records : has
+    staff ||--o{ medical_records : writes
+
+    departments {
+        int dept_id PK
+        varchar NAME
+    }
+    roles {
+        int role_id PK
+        varchar role_name
+    }
+    permissions {
+        int permission_id PK
+        varchar permission_name
+    }
+    role_permissions {
+        int role_id PK, FK
+        int permission_id PK, FK
+    }
+    staff {
+        int staff_id PK
+        varchar first_name
+        varchar last_name
+        int role_id FK
+        int dept_id FK
+        varchar email "DENY: staff roles"
+        date hire_date "DENY: staff roles"
+    }
+    accounts {
+        int account_id PK
+        int staff_id FK
+        varchar username
+        varchar password_hash "DENY: administrator too"
+        tinyint is_active
+        datetime last_login
+    }
+    audit_log {
+        int log_id PK
+        int account_id FK
+        varchar action
+        datetime action_time
+        varchar ip_address
+    }
+    patients {
+        int patient_id PK
+        varchar first_name
+        varchar last_name
+        date birth_date
+        varchar gender
+        varchar phone
+        varchar address
+        varchar insurance_no "DENY: receptionist"
+    }
+    appointments {
+        int appointment_id PK
+        int patient_id FK
+        int staff_id FK
+        datetime appointment_date
+        varchar status
+    }
+    medical_records {
+        int record_id PK
+        int patient_id FK
+        int staff_id FK
+        varchar diagnosis
+        text notes
+        date record_date
+    }
+```
+
+Four tables are denied as a whole to the staff roles (`accounts`, `audit_log`, `permissions`,
+`role_permissions`), and `medical_records` is denied to the receptionist and the administrator.
+Every sensitive thing is therefore either a whole table or a single column, so one `DENY` removes it. The
 `role_permissions` table records the intended policy and a test compares it with what the server allows, so
-the schema cannot disagree with the privileges.
+the schema cannot disagree with the privileges. The reasoning per table, the decision to drop the views, and
+why the administrator cannot read diagnoses are in [docs/DESIGN.md](docs/DESIGN.md).
 
 ## How it was made
 
@@ -241,8 +407,8 @@ What changed from the first version:
 
 **Method of the measurements.** Attack tests compare the same attack with the control removed and in place.
 The benchmark changes one variable at a time, interleaves the variants in shuffled order inside each
-round, discards a warm-up round, and reports the median of five round medians with the lowest and highest
-round, so the reader sees the spread. The numbers describe one machine; run `python3 demo.py bench` to get yours.
+round, discards a warm-up round, and reports the median of the round medians with the lowest and highest
+round, so the reader sees the spread. The committed numbers describe one machine. CI measures again on a GitHub runner (AMD EPYC, 4 CPUs) on every push, and the run of 2026-12-03 shows the same picture: a TLS login takes 2.4 times as long as a plaintext one (0.88 → 2.09 ms), ED25519 adds about 13 % on top, and every `DENY` variant of the query lies inside the spread between rounds. Run `python3 demo.py bench` to get yours.
 
 ![Median time per connection and per query](reports/benchmark.svg)
 
@@ -268,6 +434,9 @@ round, so the reader sees the spread. The numbers describe one machine; run `pyt
 
 ```
 demo.py                     one command for everything (up, app, test, bench, tutorial, down)
+lab.py                      helpers shared by demo.py and the tests: run SQL as root inside the container,
+                            create and drop demo accounts, generate passwords
+requirements.txt            the three pinned Python packages (installed into .venv/)
 docker-compose.yml          pinned server and its security options
 hospital_full.sql           schema and fake data
 database/                   plugins, roles and DENY rules, audit triggers, root switch

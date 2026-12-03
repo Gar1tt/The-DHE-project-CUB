@@ -23,6 +23,72 @@ erDiagram
     staff ||--o{ appointments : attends
     patients ||--o{ medical_records : has
     staff ||--o{ medical_records : writes
+
+    departments {
+        int dept_id PK
+        varchar NAME
+    }
+    roles {
+        int role_id PK
+        varchar role_name
+    }
+    permissions {
+        int permission_id PK
+        varchar permission_name
+    }
+    role_permissions {
+        int role_id PK, FK
+        int permission_id PK, FK
+    }
+    staff {
+        int staff_id PK
+        varchar first_name
+        varchar last_name
+        int role_id FK
+        int dept_id FK
+        varchar email "DENY: staff roles"
+        date hire_date "DENY: staff roles"
+    }
+    accounts {
+        int account_id PK
+        int staff_id FK
+        varchar username
+        varchar password_hash "DENY: administrator too"
+        tinyint is_active
+        datetime last_login
+    }
+    audit_log {
+        int log_id PK
+        int account_id FK
+        varchar action
+        datetime action_time
+        varchar ip_address
+    }
+    patients {
+        int patient_id PK
+        varchar first_name
+        varchar last_name
+        date birth_date
+        varchar gender
+        varchar phone
+        varchar address
+        varchar insurance_no "DENY: receptionist"
+    }
+    appointments {
+        int appointment_id PK
+        int patient_id FK
+        int staff_id FK
+        datetime appointment_date
+        varchar status
+    }
+    medical_records {
+        int record_id PK
+        int patient_id FK
+        int staff_id FK
+        varchar diagnosis
+        text notes
+        date record_date
+    }
 ```
 
 | Table | Rows | Purpose and the reasoning behind it |
