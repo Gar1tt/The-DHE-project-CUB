@@ -48,8 +48,15 @@ What we learned about MariaDB 13.1.2 while attacking it (details and reproductio
 
 ## Quick start
 
-You need **Docker with Compose v2** and **Python 3.10 or newer**. Nothing else; Python packages go
-into a `.venv/` inside the project folder. On Windows use `py demo.py ...` instead of `python3 demo.py ...`.
+You need:
+
+* **Docker** (Engine or Desktop, running) with **Compose v2**: `docker compose version` must work.
+* **Python 3.10 or newer** with the `venv` module (on Debian/Ubuntu: `sudo apt install python3-venv`).
+* **Internet access on the first run**: Docker pulls `mariadb:13.1.2`, pip installs three packages
+  (`requirements.txt`, pinned) into a `.venv/` inside the project folder.
+* About 1 GB of disk and a free port 3306 on localhost. Nothing else, and no database installed on the host.
+
+On Windows use `py demo.py ...` instead of `python3 demo.py ...`.
 
 ```
 git clone https://github.com/Gar1tt/The-best-DB-project.git
@@ -84,6 +91,36 @@ Demo logins. Shown once and not saved anywhere:
 
 If port 3306 is taken, `export HOSPITAL_DB_PORT=3307` before every command. The server listens on
 `127.0.0.1` only. The certificates last 90 days; `demo.py` tells you how to renew them.
+
+Run `up` first. Every other command except `down` stops with a clear message if the server is not running.
+
+### Log in by hand
+
+```
+docker compose exec db mariadb --user=root        # administrator shell: only inside the container, via unix_socket
+
+docker compose exec db mariadb --protocol=tcp --host=127.0.0.1 --user=auditor_test --password \
+    --ssl-ca=/etc/mysql/hospital-tls/ca.pem --ssl-verify-server-cert        # a login, TLS verified
+```
+
+Use any demo login (`dr_test`, `nurse_test`, `reception_test`, `admin_test`, `auditor_test`) and the
+password `up` printed. Try `SELECT insurance_no FROM hospital.patients;` as `reception_test`
+(error 1143), or add `--skip-ssl` and watch the server refuse the plaintext login (error 3159).
+
+### If something goes wrong
+
+| Symptom | Fix |
+|---|---|
+| `The database is not running` | `python3 demo.py up` |
+| `Cannot connect to the Docker daemon` | Start Docker Desktop or the Docker service, then retry |
+| `Docker does not answer`, or `500 Internal Server Error ... dockerDesktopLinuxEngine` (Windows) | Docker Desktop is open but its engine is stuck. Quit Docker Desktop from the tray icon, start it again, wait until it says the engine is running (`docker info` prints a server section), then repeat the command. Your data stays in the Docker volume |
+| `ports are not available` / `bind: ... forbidden by its access permissions` (Windows) or port 3306 already in use | Something else owns port 3306, or Windows has reserved it. Choose another port **before every command**: `set HOSPITAL_DB_PORT=3307` (cmd), `$env:HOSPITAL_DB_PORT=3307` (PowerShell) or `export HOSPITAL_DB_PORT=3307` (Linux, macOS). Run `demo.py down` once, then `up` again. If 3307 fails the same way, try 33061 |
+| Forgot the demo passwords | `python3 demo.py passwords` |
+| You edited a `.sql` file and nothing changed | The SQL files run only when the data volume is empty: `python3 demo.py down --volumes`, then `up` |
+| Want a clean slate | `python3 demo.py down --volumes`, delete `certs/` and `.venv/`, then `up` |
+| Certificate expired (after 90 days) | `python3 demo.py down`, delete `certs/`, `up` (data is kept) |
+| `ensurepip` or `venv` error | Install the `venv` module for your Python (see above) |
+| `manifest unknown` or `not found` when Docker pulls `mariadb:13.1.2` | That tag is not published (yet) on your registry. Pick an existing 13.1 tag from [Docker Hub](https://hub.docker.com/_/mariadb/tags) and run `export MARIADB_IMAGE=mariadb:<tag>` before **every** command. `docker-compose.yml` uses it for both services, and the suite reports the server version it actually tested |
 
 The same commands run in [GitHub Actions](.github/workflows/ci.yml) on every push (`up`, `test --repeat 3`,
 `bench`), so a fresh server reproduces the results without any local state.
