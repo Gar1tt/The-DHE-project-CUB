@@ -2,7 +2,7 @@ A project for area 5, "Authentication and access control" for the [MariaDB stude
 
 # A hospital database that is secure by configuration, and attacks that prove it
 
-![attack-suite](https://github.com/Gar1tt/The-best-DB-project/actions/workflows/ci.yml/badge.svg)
+![attack-suite](https://github.com/Gar1tt/The-DHE-project-CUB/actions/workflows/ci.yml/badge.svg)
 
 **MariaDB 13.1.2** (official image `mariadb:13.1.2`, pinned). Constructor University, team of three.
 
