@@ -2,8 +2,8 @@
 
 Each cell is built from probes that change nothing: a SELECT or UPDATE that can
 match no row, an INSERT that is rolled back, a DELETE of no row. A privilege
-error (1044, 1142, 1143) means "not allowed"; any other result means the
-privilege check passed.
+error (1044, 1142, 1143) means "not allowed". Only success means "allowed";
+an invalid probe or an unrelated server error must fail the measurement.
 """
 
 import support
@@ -58,11 +58,19 @@ OBJECTS = (
      "UPDATE hospital.audit_log SET action = action WHERE log_id < 0",
      "DELETE FROM hospital.audit_log WHERE log_id < 0"),
     ("hospital_audit.events (live trail)", "SELECT actor FROM hospital_audit.events LIMIT 0",
-     "INSERT INTO hospital_audit.events (actor) VALUES ('x')",
+     "INSERT INTO hospital_audit.events (actor, action_name, object_id) VALUES ('x', 'probe', 0)",
      "UPDATE hospital_audit.events SET actor = actor WHERE event_id < 0",
      "DELETE FROM hospital_audit.events WHERE event_id < 0"),
 )
 PRIVILEGE_ERRORS = (1044, 1142, 1143)
+
+
+def probe_allowed(code, sql):
+    if code == 0:
+        return True
+    if code in PRIVILEGE_ERRORS:
+        return False
+    raise RuntimeError(f"Access probe failed with unexpected error {code}: {sql}")
 
 
 def allowed(connection, sql):
@@ -70,7 +78,7 @@ def allowed(connection, sql):
         return None
     connection.begin()
     try:
-        return error_of(run, connection, sql) not in PRIVILEGE_ERRORS
+        return probe_allowed(error_of(run, connection, sql), sql)
     finally:
         connection.rollback()
 

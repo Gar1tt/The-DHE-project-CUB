@@ -70,9 +70,17 @@ one, and only that statement does. A `DENY` is visible only to accounts that can
 
 ## Limits
 
-These are the things that surprised us. Each is demonstrated in the tutorial
-(so you can watch it happen) and pinned by a test in `tests/test_limits.py`
-(so we notice if a newer server changes it). Measured on MariaDB 13.1.2.
+These observations describe MariaDB 13.1.2, not a promise about later versions.
+The scratch tutorial demonstrates the three numbered limits. The following
+tests record the behavior on a running server; the authentication findings use
+separate tests rather than the scratch tutorial.
+
+| Observation | Where it is checked |
+|---|---|
+| Inherited role: first deny vs. an existing deny in the database; direct role as a comparison | [test_limits.py](../tests/test_limits.py): `test_new_deny_on_an_inherited_role_waits_for_flush`, `test_a_deny_that_is_not_the_first_in_its_database_is_immediate`, `test_deny_on_the_users_own_role_is_immediate` |
+| Name-bound rules and definer-security views | [test_limits.py](../tests/test_limits.py): `test_deny_does_not_follow_a_rename`, `test_a_view_with_a_powerful_definer_bypasses_a_column_deny` |
+| Audit changes denied even to root; administrative changes logged | [test_authorization.py](../tests/test_authorization.py): `test_not_even_root_rewrites_the_live_audit_trail`; [test_audit.py](../tests/test_audit.py): `test_lifting_a_public_deny_is_recorded` |
+| ED25519 vs. PARSEC verifier equality; password history after account deletion | [test_authentication.py](../tests/test_authentication.py): `test_what_a_stolen_user_table_reveals`, `test_password_history_survives_drop_user` |
 
 ### Limit 1 — a new DENY on a role that another role inherits waits for `FLUSH PRIVILEGES`
 
