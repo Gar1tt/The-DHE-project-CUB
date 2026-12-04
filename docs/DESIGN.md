@@ -13,16 +13,16 @@ stored twice, every relationship is a foreign key.
 
 ```mermaid
 erDiagram
-    departments ||--o{ staff : employs
-    roles ||--o{ staff : "job role"
+    departments |o--o{ staff : employs
+    roles |o--o{ staff : "job role"
     roles ||--o{ role_permissions : has
     permissions ||--o{ role_permissions : "granted in"
-    staff ||--o| accounts : "may have"
-    accounts ||--o{ audit_log : "login history"
-    patients ||--o{ appointments : books
-    staff ||--o{ appointments : attends
-    patients ||--o{ medical_records : has
-    staff ||--o{ medical_records : writes
+    staff |o--o| accounts : "may have"
+    accounts |o--o{ audit_log : "login history"
+    patients |o--o{ appointments : books
+    staff |o--o{ appointments : attends
+    patients |o--o{ medical_records : has
+    staff |o--o{ medical_records : writes
 ```
 
 | Table | Rows | Purpose and the reasoning behind it |

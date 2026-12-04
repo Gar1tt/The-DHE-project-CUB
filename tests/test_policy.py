@@ -61,7 +61,7 @@ class DataModel(AttackCase):
         actual = {(role, permission)
                   for role, user in TEST_LOGIN.items()
                   for permission, probe in PROBES.items()
-                  if run_as(user, probe)[0] == 0}
+                  if matrix.probe_allowed(run_as(user, probe)[0], probe)}
         self.assertEqual(actual, documented,
                          "the server's privileges and hospital.role_permissions disagree")
 

@@ -2,9 +2,11 @@ A project for area 5, "Authentication and access control" for the [MariaDB stude
 
 # A hospital database that is secure by configuration, and attacks that prove it
 
-![attack-suite](https://github.com/Gar1tt/The-DHE-project-CUB/actions/workflows/ci.yml/badge.svg)
+[![attack-suite on main](https://github.com/Gar1tt/The-DHE-project-CUB/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Gar1tt/The-DHE-project-CUB/actions/workflows/ci.yml?query=branch%3Amain)
 
 **MariaDB 13.1.2** (official image `mariadb:13.1.2`, pinned). Constructor University, team of three.
+
+[Get the source and verify a run](#source-and-test-evidence) · [Run locally](#quick-start) · [See the tutorial output](#what-the-tutorial-prints)
 
 ## What it is, and what we found
 
@@ -17,7 +19,7 @@ the **server configuration**, not from the application:
   generated at start-up and shown once. `root` has no password at all.
 * **TLS is verified, not assumed.** Own CA, no plaintext connections, and tests that check the
   certificate chain, the host name and the bytes on the wire.
-* **Every control has an attack.** 63 tests attack the running server. Where a control can be
+* **Every control has an attack.** The 63-test suite covers server behavior, the application and repository checks. Where a control can be
   removed safely, the test removes it, shows the attack working, and puts it back
   ([attack report](reports/attack-report.md)).
 
@@ -26,14 +28,15 @@ the **server configuration**, not from the application:
 What we learned about MariaDB 13.1.2 while attacking it (details and reproductions in the
 [DENY tutorial](docs/DENY_TUTORIAL.md)):
 
-1. **A new `DENY` on a role that other roles inherit is not enforced until `FLUSH PRIVILEGES`.** The
-   statement succeeds and `SHOW GRANTS` lists it, but a user of the inheriting role still reads the
-   table. We measured when it happens and when it does not ([table](docs/DENY_TUTORIAL.md#limits)). Every
-   script here ends with `FLUSH PRIVILEGES` and the tests check the refusal as the affected user.
+1. **The first deny of a privilege in a database can need `FLUSH PRIVILEGES` when the role is inherited.**
+   On 13.1.2 we saw an accepted deny listed in `SHOW GRANTS` before it was enforced for the inheriting
+   login. This is not a rule for every deny: [the comparison table](docs/DENY_TUTORIAL.md#limits)
+   separates direct roles from inherited roles and first denies from subsequent ones. Our role setup
+   finishes with a flush; the tests check the refusal as the affected user.
 2. **A `DENY` is tied to a name.** After `RENAME TABLE` the rows are readable again, and a new table falls
    under the schema-wide grant until somebody classifies it.
-3. **A view leaks a denied column** because it runs with its creator's rights. The first version of this
-   project used two views for this very purpose; they are gone.
+3. **A definer-security view can expose a column its reader is denied** if the definer can read it.
+   The first version used two views; the current hospital schema uses column denies instead.
 4. **`DENY ... TO PUBLIC` binds root.** We use it so that not even the administrator can rewrite the
    live audit trail. Root can still `REVOKE DENY`, and the audit log records that.
 5. **ED25519 verifiers are unsalted, PARSEC verifiers are salted.** Two users with the same password
@@ -45,6 +48,56 @@ What we learned about MariaDB 13.1.2 while attacking it (details and reproductio
    indistinguishable from none: every variant sits inside the 0.28–0.32 ms spread between rounds
    ([benchmark](reports/benchmark.md)). Absolute times move by up to about 30 % between runs on a busy
    machine, so compare variants inside one run, never across runs.
+
+## Source and test evidence
+
+The [download of the complete `main` branch (ZIP)](https://codeload.github.com/Gar1tt/The-DHE-project-CUB/zip/refs/heads/main)
+includes the SQL, seed data, application, tests, tutorial and `.github/workflows/ci.yml` in one request.
+Extract it to run the [quick start](#quick-start); no GitHub account or API token is required. For
+a particular main-branch run, use its tested commit SHA instead of `refs/heads/main` in the ZIP URL.
+The checkout contains 15 Python files, 6 SQL files, 2 YAML files and 5 Markdown files.
+The [schema and seed data](https://raw.githubusercontent.com/Gar1tt/The-DHE-project-CUB/main/hospital_full.sql),
+[terminal application](https://raw.githubusercontent.com/Gar1tt/The-DHE-project-CUB/main/app/hospital.py) and
+[setup entry point](https://raw.githubusercontent.com/Gar1tt/The-DHE-project-CUB/main/demo.py) are also readable directly.
+
+| What to inspect | Implementation (plain text on `main`) | Independent check (plain text on `main`) |
+|---|---|---|
+| Roles, inheritance and column exceptions | [role SQL](https://raw.githubusercontent.com/Gar1tt/The-DHE-project-CUB/main/database/02_roles_grants.sql) | [role tests](https://raw.githubusercontent.com/Gar1tt/The-DHE-project-CUB/main/tests/test_authorization.py); [policy data vs. live grants](https://raw.githubusercontent.com/Gar1tt/The-DHE-project-CUB/main/tests/test_policy.py) |
+| Login methods and verified TLS | [account creation](https://raw.githubusercontent.com/Gar1tt/The-DHE-project-CUB/main/lab.py), [application TLS client](https://raw.githubusercontent.com/Gar1tt/The-DHE-project-CUB/main/app/secure_connect.py) | [authentication tests](https://raw.githubusercontent.com/Gar1tt/The-DHE-project-CUB/main/tests/test_authentication.py), [TLS assertions](https://raw.githubusercontent.com/Gar1tt/The-DHE-project-CUB/main/tests/test_transport.py) |
+| Audit and server-specific limits | [audit SQL](https://raw.githubusercontent.com/Gar1tt/The-DHE-project-CUB/main/database/03_audit.sql), [DENY tutorial](https://raw.githubusercontent.com/Gar1tt/The-DHE-project-CUB/main/docs/DENY_TUTORIAL.md) | [audit tests](https://raw.githubusercontent.com/Gar1tt/The-DHE-project-CUB/main/tests/test_audit.py), [limits and transcript checks](https://raw.githubusercontent.com/Gar1tt/The-DHE-project-CUB/main/tests/test_limits.py) |
+| Reproduce the measurements | [Compose](https://raw.githubusercontent.com/Gar1tt/The-DHE-project-CUB/main/docker-compose.yml), [CI workflow](https://raw.githubusercontent.com/Gar1tt/The-DHE-project-CUB/main/.github/workflows/ci.yml) | [test runner](https://raw.githubusercontent.com/Gar1tt/The-DHE-project-CUB/main/tests/run.py), [measured access matrix](https://raw.githubusercontent.com/Gar1tt/The-DHE-project-CUB/main/tests/matrix.py) |
+
+For example, the receptionist rule is actual SQL from `database/02_roles_grants.sql`:
+
+<!-- excerpt: database/02_roles_grants.sql -->
+```sql
+DENY SELECT (insurance_no), INSERT (insurance_no), UPDATE (insurance_no)
+    ON hospital.patients TO receptionist;
+```
+
+The client creates its TLS context using the project CA (`app/secure_connect.py`):
+
+<!-- excerpt: app/secure_connect.py -->
+```python
+    context = ssl.create_default_context(cafile=ca_file)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+```
+
+The TLS test checks both outcomes, so a client failing for an unrelated reason is not enough:
+
+<!-- excerpt: tests/test_transport.py -->
+```python
+        self.assertIn("CERTIFICATE_VERIFY_FAILED", verified)
+        self.assertEqual(blind, "")
+```
+
+**Recorded run, not a prediction:** on 3 December 2026, [CI for `abeae24`](https://github.com/Gar1tt/The-DHE-project-CUB/actions/runs/47088455435)
+started MariaDB 13.1.2, passed 63 tests on each of three runs and completed the benchmark.
+For a different revision, use its own [Actions run](https://github.com/Gar1tt/The-DHE-project-CUB/actions/workflows/ci.yml?query=branch%3Amain).
+New runs display the tested SHA, image digest, server version, number of tests and repeat results
+in the job summary. The full generated reports are attached to successful runs.
+The committed [attack report](reports/attack-report.md) and [benchmark](reports/benchmark.md) are
+example measurements; they are not proof that a later checkout passed.
 
 ## Quick start
 
@@ -94,6 +147,25 @@ If port 3306 is taken, `export HOSPITAL_DB_PORT=3307` before every command. The 
 
 Run `up` first. Every other command except `down` stops with a clear message if the server is not running.
 
+### What the tutorial prints
+
+After `python3 demo.py up`, run `python3 demo.py tutorial`. Here Anna's role can read visits
+but is denied the salaries table. This is an excerpt of the [expected transcript](examples/deny_tutorial.expected.txt);
+the live suite compares the entire transcript with the server output.
+
+<!-- excerpt: examples/deny_tutorial.expected.txt -->
+```text
+> SELECT * FROM deny_demo.salaries;
+ERROR 1142: SELECT command denied to user 'deny_demo_anna'@'localhost' for table `deny_demo`.`salaries`
+-- The rest of the schema still works.
+> SELECT * FROM deny_demo.visits;
++----+------------+----------+
+| id | patient_id | reason   |
++----+------------+----------+
+|  1 |          1 | check-up |
++----+------------+----------+
+```
+
 ### Log in by hand
 
 ```
@@ -120,7 +192,7 @@ password `up` printed. Try `SELECT insurance_no FROM hospital.patients;` as `rec
 | Want a clean slate | `python3 demo.py down --volumes`, delete `certs/` and `.venv/`, then `up` |
 | Certificate expired (after 90 days) | `python3 demo.py down`, delete `certs/`, `up` (data is kept) |
 | `ensurepip` or `venv` error | Install the `venv` module for your Python (see above) |
-| `manifest unknown` or `not found` when Docker pulls `mariadb:13.1.2` | That tag is not published (yet) on your registry. Pick an existing 13.1 tag from [Docker Hub](https://hub.docker.com/_/mariadb/tags) and run `export MARIADB_IMAGE=mariadb:<tag>` before **every** command. `docker-compose.yml` uses it for both services, and the suite reports the server version it actually tested |
+| Image pull fails | The [official 13.1.2 tag](https://hub.docker.com/v2/repositories/library/mariadb/tags/13.1.2) exists. Try `docker compose pull db` to see the registry error directly. Check the registry mirror, network, rate limit or platform named in that error; do not silently substitute `latest`. Setting `MARIADB_IMAGE` intentionally tests a different image, not the pinned result. |
 
 The same commands run in [GitHub Actions](.github/workflows/ci.yml) on every push (`up`, `test --repeat 3`,
 `bench`), so a fresh server reproduces the results without any local state.
@@ -207,13 +279,31 @@ Each row is backed by tests in `tests/`; "without" means the test took that cont
 
 ## The data model and why it looks like this
 
-Ten business tables in `hospital`, one log schema `hospital_audit`; the entity-relationship diagram, the
-reasoning per table, the decision to drop the views, and why the administrator cannot read diagnoses are in
-[docs/DESIGN.md](docs/DESIGN.md). Short version: every sensitive thing is either a whole table (`accounts`,
+The ten tables below are in `hospital`. The two foreign keys in `role_permissions` are mandatory;
+the other foreign keys in the seed schema are nullable. The separate `hospital_audit.events` table is
+written by triggers rather than linked by a foreign key.
+
+<!-- excerpt: docs/DESIGN.md -->
+```mermaid
+erDiagram
+    departments |o--o{ staff : employs
+    roles |o--o{ staff : "job role"
+    roles ||--o{ role_permissions : has
+    permissions ||--o{ role_permissions : "granted in"
+    staff |o--o| accounts : "may have"
+    accounts |o--o{ audit_log : "login history"
+    patients |o--o{ appointments : books
+    staff |o--o{ appointments : attends
+    patients |o--o{ medical_records : has
+    staff |o--o{ medical_records : writes
+```
+
+The reasoning per table, the decision to drop the views and why the administrator cannot read diagnoses are
+in [docs/DESIGN.md](docs/DESIGN.md). Short version: each sensitive object is either a whole table (`accounts`,
 `audit_log`, `permissions`, `role_permissions`) or a single column (`insurance_no`, `email`, `hire_date`,
 `password_hash`) so that it can be removed from an otherwise readable table with one `DENY`. The
-`role_permissions` table records the intended policy and a test compares it with what the server allows, so
-the schema cannot disagree with the privileges.
+`role_permissions` table records the intended policy. A test compares its eight named permissions with
+live probes for four job roles; an unexpected database error fails the check instead of counting as a decision.
 
 ## How it was made
 
@@ -268,11 +358,13 @@ round, so the reader sees the spread. The numbers describe one machine; run `pyt
 
 ```
 demo.py                     one command for everything (up, app, test, bench, tutorial, down)
+lab.py                      shared account, Compose, socket SQL and tutorial helpers
 docker-compose.yml          pinned server and its security options
 hospital_full.sql           schema and fake data
 database/                   plugins, roles and DENY rules, audit triggers, root switch
 app/                        the Keycard Terminal (verified TLS, parameterised queries)
 tests/                      the attack suite, the matrix and the benchmark
+checks/                     README evidence and access-probe regression checks (no database required)
 examples/                   the DENY tutorial and its expected transcript
 docs/                       DENY tutorial, design notes, screenshot
 reports/                    attack report and benchmark, regenerated by the commands above
@@ -282,4 +374,5 @@ reports/                    attack report and benchmark, regenerated by the comm
 ## References
 
 * [MariaDB student database projects, 2026-09, area 5](https://mariadb.org/bachelor_hackathon_2026-09/#5-authentication-and-access-control)
+* [Authentication plugins](https://mariadb.com/docs/server/reference/plugins/authentication-plugins) and [user account management](https://mariadb.com/docs/server/security/user-account-management)
 * [`DENY` in the MariaDB documentation](https://mariadb.com/docs/server/reference/sql-statements/account-management-sql-statements/deny)
